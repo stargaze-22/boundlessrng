@@ -113,7 +113,7 @@ interface FloatingGain {
 }
 
 const INITIAL_GUEST: LocalGuestState = {
-  ciphers: 25,
+  ciphers: 100,
   totalRolls: 0,
   rollsToday: 0,
   rollDay: getTodayUtcKey(),
@@ -1834,7 +1834,7 @@ export default function App() {
                       The Endless Firmament
                     </h1>
                     <p className="mt-2.5 font-prose italic text-base sm:text-lg text-theme-muted max-w-md text-balance">
-                      Offer Ciphers to unseal luminous elements from the constellations. Each invocation costs 1.25× more until midnight UTC.
+                      Offer Ciphers to unseal luminous elements from the constellations. Each invocation costs 1.10× more until midnight UTC.
                     </p>
                   </motion.div>
                 )}
@@ -1942,7 +1942,7 @@ export default function App() {
                 />
                 <span aria-hidden="true" className="opacity-30">·</span>
                 <span className="font-mono-num text-[11px] text-theme-muted whitespace-nowrap">
-                  Next: ×1.25 cost
+                  Next: ×1.10 cost
                 </span>
                 <span className="hidden sm:inline opacity-30" aria-hidden="true">·</span>
                 <span className="hidden sm:inline text-[11px] text-theme-muted/80 whitespace-nowrap">

@@ -745,21 +745,17 @@ export function getTodayUtcKey(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
-// Each roll costs 1.25x more than the previous roll today (resets midnight UTC):
-// 1, 2, 3, 4, 5, 7, 9, 12, 15, 19, 24, 30, 38, 48, 60, 75... capped at 1e16
+// Smooth daily roll cost scaling (1.10x per roll today, resets midnight UTC):
+// 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 4... capped at 1e16
 const MAX_ROLL_COST = 1e16;
-export const ROLL_COST_GROWTH = 1.25;
+export const ROLL_COST_GROWTH = 1.1;
 
 export function getSingleRollCost(rollsToday: number): number {
   const n = Math.max(0, Math.floor(rollsToday));
   if (n === 0) return 1;
-  let cost = 1;
-  const limit = Math.min(n, 220);
-  for (let i = 0; i < limit; i++) {
-    cost = Math.ceil(cost * ROLL_COST_GROWTH);
-    if (cost >= MAX_ROLL_COST) return MAX_ROLL_COST;
-  }
-  return cost;
+  const raw = Math.pow(ROLL_COST_GROWTH, Math.min(n, 420));
+  if (!Number.isFinite(raw) || raw >= MAX_ROLL_COST) return MAX_ROLL_COST;
+  return Math.max(1, Math.round(raw));
 }
 
 export function getBurstRollCost(rollsToday: number, count: number): number {
@@ -772,7 +768,7 @@ export function getBurstRollCost(rollsToday: number, count: number): number {
 }
 
 export function getSellValue(el: ElementDef): number {
-  return Math.max(1, Math.round(el.cps * 16 + Math.pow(el.odds, 0.44) * 1.1));
+  return Math.max(3, Math.round(el.cps * 45 + Math.pow(el.odds, 0.48) * 3));
 }
 
 export const FRENZY_LUCK_MULTIPLIER = 3;
@@ -818,7 +814,7 @@ export function formatMmSs(totalSeconds: number): string {
 
 export function getCipherMultiplier(level: number): number {
   if (level <= 0) return 1;
-  return Number(Math.pow(1.55, level).toPrecision(3));
+  return Number(Math.pow(1.85, level).toPrecision(3));
 }
 
 export function getRollCooldownMs(level: number): number {
@@ -835,20 +831,21 @@ export function computeUserCps(
   inventory: Record<string, number>,
   cipherUpgradeLevel: number
 ): number {
-  let base = 0;
+  // Always grant a gentle baseline Sanctum pulse so players never sit stuck at 0/s
+  let base = 2.0;
   const equippedSet = new Set(equippedIds);
   for (const id of equippedIds) {
     if ((inventory[String(id)] || 0) <= 0) continue;
     const el = ELEMENT_BY_ID.get(id);
-    if (el) base += el.cps;
+    if (el) base += el.cps * 3;
   }
-  // Passive 10% vault yield from unique unlocked elements not currently equipped
+  // Passive 25% vault yield from unique owned elements not currently equipped
   for (const [idStr, count] of Object.entries(inventory)) {
     if (count > 0) {
       const id = Number(idStr);
       if (!equippedSet.has(id)) {
         const el = ELEMENT_BY_ID.get(id);
-        if (el) base += el.cps * 0.1;
+        if (el) base += el.cps * 0.75;
       }
     }
   }

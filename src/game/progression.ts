@@ -145,11 +145,11 @@ export const DAILY_QUESTS: DailyQuestDef[] = [
 ];
 
 export function computeQuestReward(q: DailyQuestDef, cps: number): number {
-  return Math.max(q.baseReward, Math.round(cps * q.cpsSeconds));
+  return Math.max(q.baseReward * 2, Math.round(cps * q.cpsSeconds * 1.6));
 }
 
 export function computeBlessingAmount(cps: number): number {
-  return Math.max(50, Math.round(cps * 45));
+  return Math.max(150, Math.round(cps * 90));
 }
 
 export interface AchievementDef {
