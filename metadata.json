@@ -1,0 +1,6 @@
+{
+  "name": "BoundlessRNG",
+  "description": "An ethereal celestial RNG game with 1,260 unique elements across 14 rarities, animated canvas auras, passive Cipher generation, upgrades, accounts, and a global leaderboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
