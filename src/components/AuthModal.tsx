@@ -22,7 +22,9 @@ export function AuthModal({ open, onClose, user, onAuthed, onLoggedOut }: AuthMo
     if (!open) return;
     setError(null);
     api.authStatus()
-      .then((res) => setUnclaimedDevs(res.unclaimedDevs))
+      .then((res) => {
+        if (Array.isArray(res?.unclaimedDevs)) setUnclaimedDevs(res.unclaimedDevs);
+      })
       .catch(() => {});
   }, [open]);
 

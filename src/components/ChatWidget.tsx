@@ -56,8 +56,8 @@ export function ChatWidget({
     }
   }, [desktopOpen, mobileOpen]);
 
-  const mergeMessages = (incoming: ChatMessage[], countUnread: boolean) => {
-    if (!incoming.length) return;
+  const mergeMessages = (incoming: ChatMessage[] | undefined, countUnread: boolean) => {
+    if (!Array.isArray(incoming) || !incoming.length) return;
     const fresh: ChatMessage[] = [];
     for (const m of incoming) {
       if (!seenIdsRef.current.has(m.id)) {

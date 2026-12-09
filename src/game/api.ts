@@ -118,9 +118,21 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     ...options,
     headers,
   });
-  const data = await res.json().catch(() => ({}));
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text().catch(() => '');
+  let data: any = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = null;
+    }
+  }
   if (!res.ok) {
     throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`);
+  }
+  if (data === null || (!contentType.includes('application/json') && rawText.trim().startsWith('<'))) {
+    throw new Error('Backend API is not connected on this static host.');
   }
   return data as T;
 }

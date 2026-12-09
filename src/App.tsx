@@ -30,6 +30,7 @@ import {
   Wand2,
   MessageSquare,
   PanelLeftOpen,
+  Moon,
 } from 'lucide-react';
 import {
   BOOSTER_BY_ID,
@@ -73,6 +74,7 @@ import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { ScreenCrackOverlay } from './components/ScreenCrackOverlay';
 import { ChatWidget } from './components/ChatWidget';
 import { EtherealSelect, type SelectOption } from './components/EtherealSelect';
+import { AfkOverlay } from './components/AfkOverlay';
 import { THEME_LIST, corruptName, isValidTheme, type ThemeId } from './game/themes';
 import {
   ACHIEVEMENTS,
@@ -147,7 +149,87 @@ function pickAnomalyDecoy(): ElementDef {
   return pool[Math.floor(Math.random() * pool.length)] || PUBLIC_ELEMENTS[0];
 }
 
+const GUEST_STORAGE_KEY = 'boundless_rng_guest_v1';
+const MAX_OFFLINE_AFK_SEC = 60 * 60 * 72; // 72 hours
+
+function formatAfkSpan(totalSec: number): string {
+  const s = Math.max(1, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${rem}s`;
+  return `${rem}s`;
+}
+
+function loadGuestWithOfflineAfk(): { state: LocalGuestState; offlineEarned: number; offlineSec: number } {
+  try {
+    const raw = window.localStorage.getItem(GUEST_STORAGE_KEY);
+    if (!raw) return { state: INITIAL_GUEST, offlineEarned: 0, offlineSec: 0 };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { state: INITIAL_GUEST, offlineEarned: 0, offlineSec: 0 };
+    }
+    const today = getTodayUtcKey();
+    const sameDay = parsed.rollDay === today;
+    const baseState: LocalGuestState = {
+      ciphers: typeof parsed.ciphers === 'number' && Number.isFinite(parsed.ciphers) ? Math.max(0, parsed.ciphers) : INITIAL_GUEST.ciphers,
+      totalRolls: typeof parsed.totalRolls === 'number' ? Math.max(0, Math.floor(parsed.totalRolls)) : 0,
+      rollsToday: sameDay && typeof parsed.rollsToday === 'number' ? Math.max(0, Math.floor(parsed.rollsToday)) : 0,
+      rollDay: today,
+      activeBooster: sameDay && typeof parsed.activeBooster === 'string' && parsed.activeBooster in BOOSTER_BY_ID ? parsed.activeBooster : null,
+      autoSellBelow: typeof parsed.autoSellBelow === 'number' && parsed.autoSellBelow >= 1 && parsed.autoSellBelow <= 13 ? parsed.autoSellBelow : null,
+      rarestElementId: typeof parsed.rarestElementId === 'number' ? parsed.rarestElementId : null,
+      inventory: parsed.inventory && typeof parsed.inventory === 'object' ? parsed.inventory : {},
+      equipped: Array.isArray(parsed.equipped) ? parsed.equipped.filter((x: unknown) => typeof x === 'number') : [],
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((x: unknown) => typeof x === 'number') : [],
+      upgrades: {
+        luck: Number(parsed.upgrades?.luck) || 0,
+        speed: Number(parsed.upgrades?.speed) || 0,
+        ciphers: Number(parsed.upgrades?.ciphers) || 0,
+        slots: Number(parsed.upgrades?.slots) || 0,
+        multi: Number(parsed.upgrades?.multi) || 0,
+      },
+      blessingDay: typeof parsed.blessingDay === 'string' ? parsed.blessingDay : '',
+      soldToday: sameDay && typeof parsed.soldToday === 'number' ? Math.max(0, parsed.soldToday) : 0,
+      bestRarityToday: sameDay && typeof parsed.bestRarityToday === 'number' ? parsed.bestRarityToday : -1,
+      fusedToday: sameDay && typeof parsed.fusedToday === 'number' ? Math.max(0, parsed.fusedToday) : 0,
+      boostersBoughtToday: sameDay && typeof parsed.boostersBoughtToday === 'number' ? Math.max(0, parsed.boostersBoughtToday) : 0,
+      claimedQuestsToday: sameDay && Array.isArray(parsed.claimedQuestsToday) ? parsed.claimedQuestsToday.filter((q: unknown) => typeof q === 'string') : [],
+    };
+    const lastActiveAt = typeof parsed.lastActiveAt === 'number' && Number.isFinite(parsed.lastActiveAt) ? parsed.lastActiveAt : Date.now();
+    const elapsedSec = Math.min(MAX_OFFLINE_AFK_SEC, Math.max(0, (Date.now() - lastActiveAt) / 1000));
+    if (elapsedSec >= 5) {
+      const rarestEl = baseState.rarestElementId ? ELEMENT_BY_ID.get(baseState.rarestElementId) : null;
+      let anomalyCount = 0;
+      for (const k of Object.keys(baseState.inventory)) {
+        const el = ELEMENT_BY_ID.get(Number(k));
+        if (el && el.rarity === '???') anomalyCount++;
+      }
+      const mastery = computeMasteryBonuses({
+        totalRolls: baseState.totalRolls,
+        uniqueCount: Object.keys(baseState.inventory).length,
+        ciphers: baseState.ciphers,
+        rarestIndex: rarestEl ? rarestEl.rarityIndex : -1,
+        anomalyCount,
+      });
+      const cps = computeUserCps(baseState.equipped, baseState.inventory, baseState.upgrades.ciphers) * (1 + mastery.cpsPct / 100);
+      const earned = cps * elapsedSec;
+      baseState.ciphers += earned;
+      return { state: baseState, offlineEarned: earned, offlineSec: elapsedSec };
+    }
+    return { state: baseState, offlineEarned: 0, offlineSec: 0 };
+  } catch {
+    return { state: INITIAL_GUEST, offlineEarned: 0, offlineSec: 0 };
+  }
+}
+
 export default function App() {
+  const initialGuestRef = useRef<ReturnType<typeof loadGuestWithOfflineAfk> | null>(null);
+  if (initialGuestRef.current === null) {
+    initialGuestRef.current = loadGuestWithOfflineAfk();
+  }
+
   const [tab, setTab] = useState<Tab>('roll');
   const [theme, setTheme] = useState<ThemeId>(() => {
     try {
@@ -158,12 +240,19 @@ export default function App() {
     }
   });
   const [user, setUser] = useState<UserState | null>(null);
-  const [guest, setGuest] = useState<LocalGuestState>(INITIAL_GUEST);
+  const [guest, setGuest] = useState<LocalGuestState>(initialGuestRef.current.state);
   const [authOpen, setAuthOpen] = useState(false);
   const [chatRefresh, setChatRefresh] = useState(0);
   const [chatDesktopOpen, setChatDesktopOpen] = useState(true);
   const [chatMobileOpen, setChatMobileOpen] = useState(false);
   const [chatUnread, setChatUnread] = useState(0);
+  const [afkMode, setAfkMode] = useState(false);
+  const [afkStartedAt, setAfkStartedAt] = useState<number>(Date.now());
+  const [afkBaseCiphers, setAfkBaseCiphers] = useState<number>(0);
+  const [afkMultiplier, setAfkMultiplier] = useState<number>(1);
+  const lastGuestTickRef = useRef<number>(Date.now());
+  const guestSnapshotRef = useRef<LocalGuestState>(guest);
+  guestSnapshotRef.current = guest;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -179,7 +268,7 @@ export default function App() {
   const cipherAnchorRef = useRef<{ base: number; cps: number; at: number }>({
     base: 0,
     cps: 0,
-    at: performance.now(),
+    at: Date.now(),
   });
 
   // Rolling & stage presentation state
@@ -291,6 +380,7 @@ export default function App() {
     const syncFrenzy = () => {
       api.frenzy()
         .then((res) => {
+          if (!res || !res.frenzy || typeof res.frenzy.active !== 'boolean') return;
           if (res.forced && res.frenzy.active) {
             setFrenzyForcedUntilMs(Date.now() + res.frenzy.secondsRemaining * 1000);
           } else {
@@ -432,46 +522,162 @@ export default function App() {
     return counts;
   }, [activeInventory, activeFavorites, activeEquipped]);
 
+  // Announce offline AFK Ciphers earned on return
+  useEffect(() => {
+    const init = initialGuestRef.current;
+    if (init && init.offlineEarned >= 1 && init.offlineSec >= 5) {
+      showToast(
+        `Welcome back! Earned +${formatCompact(init.offlineEarned)} Ciphers while AFK (${formatAfkSpan(init.offlineSec)}).`
+      );
+      init.offlineEarned = 0;
+    }
+  }, [showToast]);
+
+  // Gently ramp local AFK meditation bonus up to 1.50x while in AFK Mode (reaches max after 5 min)
+  useEffect(() => {
+    if (!afkMode || user) {
+      setAfkMultiplier(1);
+      return;
+    }
+    const updateMult = () => {
+      const mins = Math.max(0, (Date.now() - afkStartedAt) / 60000);
+      setAfkMultiplier(Math.min(1.5, 1 + mins * 0.1));
+    };
+    updateMult();
+    const id = window.setInterval(updateMult, 2000);
+    return () => window.clearInterval(id);
+  }, [afkMode, afkStartedAt, user]);
+
   // Sync smooth Cipher counter anchor whenever server user or guest snapshot changes
+  const effectiveLiveCps = user ? activeCps : activeCps * (afkMode ? afkMultiplier : 1);
   useEffect(() => {
     const base = user ? user.ciphers : guest.ciphers;
-    cipherAnchorRef.current = { base, cps: activeCps, at: performance.now() };
+    cipherAnchorRef.current = { base, cps: effectiveLiveCps, at: Date.now() };
     setDisplayCiphers(base);
-  }, [user, guest.ciphers, activeCps]);
+  }, [user, guest.ciphers, effectiveLiveCps]);
 
-  // 20fps smooth live Cipher visual accrual (plus guest state sync)
+  // 20fps smooth live Cipher visual accrual using wall-clock Date.now()
   useEffect(() => {
     const id = window.setInterval(() => {
       const a = cipherAnchorRef.current;
-      const elapsed = (performance.now() - a.at) / 1000;
+      const elapsed = Math.max(0, (Date.now() - a.at) / 1000);
       const val = a.base + a.cps * elapsed;
       setDisplayCiphers(val);
     }, 50);
     return () => window.clearInterval(id);
   }, []);
 
-  // Periodic guest cipher accrual commit so upgrades see current balance
+  // Wall-clock AFK & live guest Cipher accrual + localStorage save (works even when tab is throttled/minimized)
   useEffect(() => {
     if (user) return;
-    const id = window.setInterval(() => {
-      setGuest((prev) => {
-        const cps = computeUserCps(prev.equipped, prev.inventory, prev.upgrades.ciphers);
-        if (cps <= 0) return prev;
-        return { ...prev, ciphers: prev.ciphers + cps };
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [user]);
+    lastGuestTickRef.current = Date.now();
 
-  // Periodic server sync when signed in (every 12s)
+    const commitElapsed = (announceIfLong: boolean) => {
+      const now = Date.now();
+      const elapsedSec = Math.min(MAX_OFFLINE_AFK_SEC, Math.max(0, (now - lastGuestTickRef.current) / 1000));
+      if (elapsedSec < 0.25) return;
+      lastGuestTickRef.current = now;
+
+      let gainedForToast = 0;
+      setGuest((prev) => {
+        const rarestEl = prev.rarestElementId ? ELEMENT_BY_ID.get(prev.rarestElementId) : null;
+        let anomalyCount = 0;
+        for (const k of Object.keys(prev.inventory)) {
+          const el = ELEMENT_BY_ID.get(Number(k));
+          if (el && el.rarity === '???') anomalyCount++;
+        }
+        const mastery = computeMasteryBonuses({
+          totalRolls: prev.totalRolls,
+          uniqueCount: Object.keys(prev.inventory).length,
+          ciphers: prev.ciphers,
+          rarestIndex: rarestEl ? rarestEl.rarityIndex : -1,
+          anomalyCount,
+        });
+        const mult = afkMode ? Math.min(1.5, 1 + Math.max(0, (now - afkStartedAt) / 60000) * 0.1) : 1;
+        const cps =
+          computeUserCps(prev.equipped, prev.inventory, prev.upgrades.ciphers) *
+          (1 + mastery.cpsPct / 100) *
+          mult;
+        const gained = cps * elapsedSec;
+        gainedForToast = gained;
+        if (gained <= 0) return prev;
+        const next = { ...prev, ciphers: prev.ciphers + gained };
+        try {
+          window.localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify({ ...next, lastActiveAt: now }));
+        } catch {}
+        return next;
+      });
+
+      if (announceIfLong && elapsedSec >= 15 && gainedForToast >= 1) {
+        showToast(
+          `AFK earned +${formatCompact(gainedForToast)} Ciphers while away (${formatAfkSpan(elapsedSec)}).`
+        );
+      }
+    };
+
+    const id = window.setInterval(() => commitElapsed(false), 1000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        commitElapsed(true);
+      } else {
+        try {
+          window.localStorage.setItem(
+            GUEST_STORAGE_KEY,
+            JSON.stringify({ ...guestSnapshotRef.current, lastActiveAt: Date.now() })
+          );
+        } catch {}
+      }
+    };
+    const onUnload = () => {
+      try {
+        window.localStorage.setItem(
+          GUEST_STORAGE_KEY,
+          JSON.stringify({ ...guestSnapshotRef.current, lastActiveAt: Date.now() })
+        );
+      } catch {}
+    };
+
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [user, afkMode, afkStartedAt, showToast]);
+
+  // Persist guest progress whenever inventory/upgrades/equipped change
+  useEffect(() => {
+    if (user) return;
+    try {
+      window.localStorage.setItem(
+        GUEST_STORAGE_KEY,
+        JSON.stringify({ ...guest, lastActiveAt: Date.now() })
+      );
+    } catch {}
+  }, [user, guest.totalRolls, guest.equipped, guest.favorites, guest.upgrades, guest.blessingDay, guest.claimedQuestsToday, guest.activeBooster, guest.autoSellBelow]);
+
+  // Periodic server sync when signed in (every 12s) + sync on tab return for AFK accrual
   useEffect(() => {
     if (!user) return;
-    const id = window.setInterval(() => {
+    const syncMe = () => {
       api.me()
-        .then((res) => setUser(res.user))
+        .then((res) => {
+          if (res?.user) setUser(res.user);
+        })
         .catch(() => {});
-    }, 12000);
-    return () => window.clearInterval(id);
+    };
+    const id = window.setInterval(syncMe, 12000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncMe();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [user !== null]);
 
   // Fetch leaderboard whenever tab opens or sort toggles
@@ -480,7 +686,11 @@ export default function App() {
     setLbError(null);
     try {
       const res = await api.leaderboard(sort);
-      setLbPlayers(res.players);
+      if (Array.isArray(res?.players)) {
+        setLbPlayers(res.players);
+      } else {
+        setLbPlayers([]);
+      }
     } catch (err) {
       setLbError(err instanceof Error ? err.message : 'Unable to load leaderboard.');
     } finally {
@@ -1686,6 +1896,21 @@ export default function App() {
                 swatch: t.swatch,
               }))}
             />
+
+            <button
+              type="button"
+              onClick={() => {
+                audio.playClick();
+                setAfkStartedAt(Date.now());
+                setAfkBaseCiphers(displayCiphers);
+                setAfkMode(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-theme-soft bg-white/[0.04] hover:bg-white/[0.09] text-theme-bright transition cursor-pointer whitespace-nowrap"
+              title="Enter serene AFK Cipher Meditation mode"
+            >
+              <Moon className="w-3.5 h-3.5 text-theme-accent" />
+              <span>AFK Mode</span>
+            </button>
 
             <button
               type="button"
@@ -3450,6 +3675,27 @@ export default function App() {
           setCutsceneEl(null);
           setCutsceneIsTest(false);
         }}
+      />
+
+      <AfkOverlay
+        open={afkMode}
+        onExit={() => {
+          audio.playClick();
+          const earned = Math.max(0, displayCiphers - afkBaseCiphers);
+          setAfkMode(false);
+          if (earned >= 1) {
+            showToast(`AFK session complete: +${formatCompact(earned)} Ciphers generated.`);
+          }
+        }}
+        displayCiphers={displayCiphers}
+        baseCps={activeCps}
+        afkMultiplier={user ? 1 : afkMultiplier}
+        sessionEarned={Math.max(0, displayCiphers - afkBaseCiphers)}
+        startedAtMs={afkStartedAt}
+        equippedElements={activeEquipped
+          .map((id) => ELEMENT_BY_ID.get(id))
+          .filter((el): el is ElementDef => Boolean(el))}
+        isSignedIn={Boolean(user)}
       />
 
       {/* Quiet bottom toast */}
